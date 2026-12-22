@@ -1,7 +1,7 @@
-# Vulkan on mac_linuxgpu: RADV
+# Vulkan on amdgpu_mac: RADV
 
 Mesa's RADV Vulkan driver, built for macOS, on the upstream amdgpu DRM
-interface that mac_linuxgpu exposes through its Linux-file transport.
+interface that amdgpu_mac exposes through its Linux-file transport.
 Applications reach the GPU through the Vulkan loader, as on Linux: first
 llama.cpp's Vulkan backend, then games.
 
@@ -24,7 +24,7 @@ llama.cpp's Vulkan backend also run on the CS fixture's software GPU.
  MacLinuxGPU dext           upstream DRM + amdgpu: render node, GEM, CS, syncobjs
 ```
 
-## The seam: a libdrm for mac_linuxgpu
+## The seam: a libdrm for amdgpu_mac
 
 RADV talks to the kernel through three things: libdrm's core API
 (`drmGetDevices2`, `drmGetVersion`, syncobjs, PRIME), libdrm_amdgpu (device,

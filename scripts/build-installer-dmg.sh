@@ -16,10 +16,14 @@ identity_explicit=0
 if [[ -n "${SIGN_IDENTITY:-}" ]]; then
   identity_explicit=1
 fi
+notarize_profile="${NOTARY_KEYCHAIN_PROFILE:-}"
+notarize_keychain="${NOTARY_KEYCHAIN:-}"
 
 usage() {
   cat <<'EOF'
-Usage: scripts/build-installer-dmg.sh [--no-build] [--display] [--identity IDENTITY] [--output PATH]
+Usage: scripts/build-installer-dmg.sh [--no-build] [--display] [--identity IDENTITY]
+                                      [--notarize-profile PROFILE] [--notarize-keychain PATH]
+                                      [--output PATH]
 
 Build and sign the Release host app and embedded dext, then package the app in
 a signed DMG. The host app presents the installation flow when opened.
@@ -31,10 +35,12 @@ set (scripts/fetch-firmware.sh --all fetches one into build/firmware/full);
 otherwise the locked set from firmware/firmware.lock (build/firmware/amdgpu)
 is used.
 
-  --no-build            Package an existing signed Release app
-  --display             Build the dext with Display Core enabled (activate.sh --display)
-  --identity IDENTITY   Signing identity for the app and DMG (must match profiles)
-  --output PATH         DMG path (default: build/installer/MacLinuxGPU-VERSION.dmg)
+  --no-build                  Package an existing signed Release app
+  --display                   Build the dext with Display Core enabled (activate.sh --display)
+  --identity IDENTITY         Signing identity for the app and DMG (must match profiles)
+  --notarize-profile PROFILE  Notarize and staple the DMG using this notarytool keychain profile
+  --notarize-keychain PATH    Keychain file holding PROFILE (optional, useful in CI)
+  --output PATH               DMG path (default: build/installer/MacLinuxGPU-VERSION.dmg)
 EOF
 }
 
@@ -43,15 +49,18 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --no-build|--skip-build) skip_build=1; shift ;;
     --display) display=1; shift ;;
-    --identity|--output)
+    --identity|--output|--notarize-profile|--notarize-keychain)
       option="$1"
       [[ $# -ge 2 && -n "$2" ]] || { echo "missing value for $option" >&2; exit 2; }
-      if [[ "$option" == --identity ]]; then
-        signing_identity="$2"
-        identity_explicit=1
-      else
-        output_path="$2"
-      fi
+      case "$option" in
+        --identity)
+          signing_identity="$2"
+          identity_explicit=1
+          ;;
+        --output) output_path="$2" ;;
+        --notarize-profile) notarize_profile="$2" ;;
+        --notarize-keychain) notarize_keychain="$2" ;;
+      esac
       shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown argument: $1" >&2; usage >&2; exit 2 ;;
@@ -234,3 +243,51 @@ mounted=0
 
 mv -f "$image_path" "$output_path"
 echo "==> verified signed installer DMG: $output_path"
+
+if [[ -n "$notarize_profile" ]]; then
+  for bundle in "$app_path" "$dext_path"; do
+    bundle_info="$(codesign -dv --verbose=4 "$bundle" 2>&1)"
+    [[ "$bundle_info" == *"Authority=Developer ID Application:"* ]] || {
+      echo "error: $bundle is not signed with a Developer ID Application certificate" >&2
+      exit 1
+    }
+    [[ "$bundle_info" == *"(runtime)"* ]] || {
+      echo "error: $bundle does not have Hardened Runtime enabled (required for notarization)" >&2
+      exit 1
+    }
+    [[ "$bundle_info" == *"Timestamp="* ]] || {
+      echo "error: $bundle is missing a secure timestamp (required for notarization)" >&2
+      exit 1
+    }
+  done
+  notary_args=(--keychain-profile "$notarize_profile")
+  if [[ -n "$notarize_keychain" ]]; then
+    notary_args+=(--keychain "$notarize_keychain")
+  fi
+  echo "==> submitting $output_path for Apple notarization"
+  notary_json="$work_dir/notary-result.json"
+  if ! xcrun notarytool submit "$output_path" "${notary_args[@]}" --wait --output-format json > "$notary_json"; then
+    cat "$notary_json" >&2 || true
+    sub_id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("id",""))' "$notary_json" 2>/dev/null || true)"
+    if [[ -n "$sub_id" ]]; then
+      echo "==> fetching notarization log for $sub_id" >&2
+      xcrun notarytool log "$sub_id" "${notary_args[@]}" >&2 || true
+    fi
+    exit 1
+  fi
+  cat "$notary_json"
+  notary_status="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("status",""))' "$notary_json")"
+  if [[ "$notary_status" != "Accepted" ]]; then
+    sub_id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("id",""))' "$notary_json" 2>/dev/null || true)"
+    if [[ -n "$sub_id" ]]; then
+      echo "==> notarization status is $notary_status; fetching log for $sub_id" >&2
+      xcrun notarytool log "$sub_id" "${notary_args[@]}" >&2 || true
+    fi
+    exit 1
+  fi
+  echo "==> stapling notarization ticket to $output_path"
+  xcrun stapler staple "$output_path"
+  xcrun stapler validate "$output_path"
+  spctl -a -t open --context context:primary-signature -vv "$output_path"
+  echo "==> notarized and stapled installer DMG: $output_path"
+fi

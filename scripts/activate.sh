@@ -189,7 +189,6 @@ xcodebuild_args=(
   -derivedDataPath "$PROJECT_ROOT/build/xcode"
   -destination 'platform=macOS'
   DEVELOPMENT_TEAM="$XCODE_TEAM_ID"
-  -allowProvisioningUpdates
 )
 
 # Use Xcode automatic signing first. If it fails, use the local approved
@@ -199,7 +198,7 @@ if [[ -n "$provisioning_profile" ]]; then
 fi
 
 find_profile() {
-  python3 - "$1" <<'PY'
+  python3 - "$1" "${2:-}" <<'PY'
 import datetime
 import glob
 import os
@@ -208,7 +207,10 @@ import subprocess
 import sys
 
 identifier = sys.argv[1]
+requested_identity = sys.argv[2]
+want_developer_id = "Developer ID" in requested_identity
 directory = os.path.expanduser("~/Library/Developer/Xcode/UserData/Provisioning Profiles")
+now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
 matches = []
 for path in glob.glob(directory + "/*"):
     result = subprocess.run(["openssl", "cms", "-verify", "-inform", "DER",
@@ -218,10 +220,14 @@ for path in glob.glob(directory + "/*"):
     profile = plistlib.loads(result.stdout)
     app_id = profile.get("Entitlements", {}).get("com.apple.application-identifier")
     expiration = profile.get("ExpirationDate")
-    if app_id == identifier and expiration and expiration > datetime.datetime.utcnow():
-        matches.append((expiration, path))
+    if app_id == identifier and expiration and expiration > now:
+        is_dev_profile = "ProvisionedDevices" in profile
+        # Prefer Developer ID (no ProvisionedDevices) when signing with Developer ID,
+        # and Development profiles otherwise.
+        preferred = (not is_dev_profile) if want_developer_id else is_dev_profile
+        matches.append((preferred, expiration, path))
 if matches:
-    print(max(matches)[1])
+    print(max(matches)[2])
 PY
 }
 
@@ -236,7 +242,7 @@ if [[ -n "$signing_identity" ]]; then
     rm -f "$build_log"
     exit 1
   fi
-elif ! xcodebuild "${xcodebuild_args[@]}" build > "$build_log" 2>&1; then
+elif ! xcodebuild "${xcodebuild_args[@]}" -allowProvisioningUpdates build > "$build_log" 2>&1; then
   echo "==> automatic signing failed; trying the local Developer ID and approved profiles"
   tail -12 "$build_log" >&2
   unsigned_fallback=1
@@ -327,11 +333,16 @@ stage_firmware_payload() {
 
 stage_runtime_payload() {
   local payload_identity="$1"
+  local use_timestamp="${2:-0}"
   local payload="$BUILT_APP/Contents/Resources/Runtime"
   [[ ! -L "$payload" ]] || {
     echo "error: runtime payload directory is a symbolic link" >&2
     return 1
   }
+  local sign_args=(--force --sign "$payload_identity")
+  if [[ "$use_timestamp" -eq 1 ]]; then
+    sign_args+=(--timestamp)
+  fi
   rm -rf "$payload"
   mkdir -p "$payload"
   for source in "$PROJECT_ROOT/build/hsa/libhsa-runtime64.0.1.0.dylib" \
@@ -342,7 +353,7 @@ stage_runtime_payload() {
       return 1
     }
     ditto "$source" "$payload/$(basename "$source")"
-    codesign --force --sign "$payload_identity" "$payload/$(basename "$source")"
+    codesign "${sign_args[@]}" "$payload/$(basename "$source")"
     codesign --verify --strict "$payload/$(basename "$source")"
     local signed_team
     signed_team="$(codesign -dv "$payload/$(basename "$source")" 2>&1 | sed -n 's/^TeamIdentifier=//p' | head -1)"
@@ -360,8 +371,8 @@ stage_runtime_payload() {
 #     signs with the full entitlement payload approved in each profile.
 # ---------------------------------------------------------------------------
 if [[ $unsigned_fallback -eq 1 ]]; then
-  host_profile="${HOST_PROFILE:-$(find_profile "$XCODE_TEAM_ID.$HOST_BUNDLE_ID")}"
-  dext_profile="${DEXT_PROFILE:-$(find_profile "$XCODE_TEAM_ID.$DEXT_BUNDLE_ID")}"
+  host_profile="${HOST_PROFILE:-$(find_profile "$XCODE_TEAM_ID.$HOST_BUNDLE_ID" "$signing_identity")}"
+  dext_profile="${DEXT_PROFILE:-$(find_profile "$XCODE_TEAM_ID.$DEXT_BUNDLE_ID" "$signing_identity")}"
   [[ -f "$host_profile" && -f "$dext_profile" ]] || {
     echo "error: approved host and dext provisioning profiles are required for manual signing" >&2
     exit 1
@@ -404,14 +415,22 @@ PY
 )" || exit 1
   signing_identity="${identity_selection%%|*}"
   signing_name="${identity_selection#*|}"
+  is_developer_id=0
+  if [[ "$signing_name" == "Developer ID Application:"* ]]; then
+    is_developer_id=1
+  fi
   cp "$host_profile" "$BUILT_APP/Contents/embedded.provisionprofile"
   cp "$dext_profile" "$DEXT_IN_APP/embedded.provisionprofile"
   ent_dir="$(mktemp -d)"
   trap 'rm -rf "$ent_dir"' EXIT
-  python3 - "$host_profile" "$ent_dir/host.plist" "$dext_profile" "$ent_dir/dext.plist" "$signing_name" <<'PY'
+  python3 - "$host_profile" "$ent_dir/host.plist" "$dext_profile" "$ent_dir/dext.plist" "$signing_name" "$PROJECT_ROOT/host/Host.entitlements" <<'PY'
 import plistlib
 import subprocess
 import sys
+
+host_src_entitlements = {}
+with open(sys.argv[6], "rb") as handle:
+    host_src_entitlements = plistlib.load(handle)
 
 for kind, source, destination in (("host", sys.argv[1], sys.argv[2]),
                                   ("dext", sys.argv[3], sys.argv[4])):
@@ -421,18 +440,49 @@ for kind, source, destination in (("host", sys.argv[1], sys.argv[2]),
     # Match Xcode's working development signature: the profile's optional
     # keychain wildcard is not needed by either bundle.
     entitlements.pop("keychain-access-groups", None)
-    if kind == "host" and sys.argv[5].startswith("Apple Development:"):
-        entitlements["com.apple.security.get-task-allow"] = True
+    if kind == "host":
+        # Host app must not claim dext-only DriverKit entitlements even if they
+        # are enabled on the team/profile.
+        for dext_only in (
+            "com.apple.developer.driverkit",
+            "com.apple.developer.driverkit.transport.pci",
+            "com.apple.developer.driverkit.allow-any-userclient-access",
+            "com.apple.developer.driverkit.allow-third-party-userclients",
+        ):
+            entitlements.pop(dext_only, None)
+        # Preserve custom non-Apple entitlements (e.g. session-release) that
+        # are declared in host/Host.entitlements and not part of Apple profiles.
+        for key, value in host_src_entitlements.items():
+            if not key.startswith("com.apple.") and key not in entitlements:
+                entitlements[key] = value
+        if sys.argv[5].startswith("Apple Development:"):
+            entitlements["com.apple.security.get-task-allow"] = True
+    else:
+        # Dext must not claim host-app-only entitlements.
+        for host_only in (
+            "com.apple.developer.system-extension.install",
+            "com.apple.developer.driverkit.userclient-access",
+        ):
+            entitlements.pop(host_only, None)
     with open(destination, "wb") as output:
         plistlib.dump(entitlements, output)
 PY
   echo "==> signing with local approved profiles and $signing_name"
   stage_firmware_payload
-  if [[ $install_hsa -eq 1 ]]; then stage_runtime_payload "$signing_identity"; fi
-  codesign --force --sign "$signing_identity" -o library,runtime \
-    --entitlements "$ent_dir/dext.plist" "$DEXT_IN_APP"
-  codesign --force --sign "$signing_identity" --options 0 \
-    --entitlements "$ent_dir/host.plist" "$BUILT_APP"
+  if [[ $install_hsa -eq 1 ]]; then stage_runtime_payload "$signing_identity" "$is_developer_id"; fi
+  if [[ $is_developer_id -eq 1 ]]; then
+    # Developer ID distribution requires secure timestamps on every binary and
+    # Hardened Runtime on the host app for Apple notarization.
+    codesign --force --sign "$signing_identity" --timestamp -o library,runtime \
+      --entitlements "$ent_dir/dext.plist" "$DEXT_IN_APP"
+    codesign --force --sign "$signing_identity" --timestamp -o runtime \
+      --entitlements "$ent_dir/host.plist" "$BUILT_APP"
+  else
+    codesign --force --sign "$signing_identity" -o library,runtime \
+      --entitlements "$ent_dir/dext.plist" "$DEXT_IN_APP"
+    codesign --force --sign "$signing_identity" --options 0 \
+      --entitlements "$ent_dir/host.plist" "$BUILT_APP"
+  fi
 else
   stage_firmware_payload
   if [[ $display -eq 1 ]]; then
@@ -441,15 +491,23 @@ else
     dext_identity="$(codesign -dv --verbose=4 "$DEXT_IN_APP" 2>&1 |
       sed -n 's/^Authority=//p' | head -1)"
     [[ -n "$dext_identity" ]] || { echo "error: missing dext signing identity" >&2; exit 1; }
-    codesign --force --sign "$dext_identity" \
+    dext_ts_args=()
+    [[ "$dext_identity" == "Developer ID Application:"* ]] && dext_ts_args=(--timestamp)
+    codesign --force --sign "$dext_identity" "${dext_ts_args[@]}" \
       --preserve-metadata=entitlements,requirements,flags,runtime "$DEXT_IN_APP"
   fi
   if [[ $install_hsa -eq 1 || $firmware_staged -eq 1 || $display -eq 1 ]]; then
     payload_identity="$(codesign -dv --verbose=4 "$BUILT_APP" 2>&1 |
       sed -n 's/^Authority=//p' | head -1)"
     [[ -n "$payload_identity" ]] || { echo "error: missing app signing identity" >&2; exit 1; }
-    if [[ $install_hsa -eq 1 ]]; then stage_runtime_payload "$payload_identity"; fi
-    codesign --force --sign "$payload_identity" \
+    payload_is_dev_id=0
+    payload_ts_args=()
+    if [[ "$payload_identity" == "Developer ID Application:"* ]]; then
+      payload_is_dev_id=1
+      payload_ts_args=(--timestamp)
+    fi
+    if [[ $install_hsa -eq 1 ]]; then stage_runtime_payload "$payload_identity" "$payload_is_dev_id"; fi
+    codesign --force --sign "$payload_identity" "${payload_ts_args[@]}" \
       --preserve-metadata=entitlements,requirements,flags,runtime "$BUILT_APP"
   fi
 fi

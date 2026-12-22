@@ -1,6 +1,6 @@
 <div align="center">
 
-# mac_linuxgpu
+# amdgpu_mac
 
 **The upstream Linux `amdgpu` driver, unmodified, running on macOS.**
 
@@ -12,13 +12,13 @@ AMD Radeon GPUs over Thunderbolt on Apple Silicon Macs, driven by the same
 ![Tested GPU: Radeon AI PRO R9700](https://img.shields.io/badge/tested-Radeon%20AI%20PRO%20R9700%20(gfx1201)-ED1C24.svg)
 ![Status: alpha](https://img.shields.io/badge/status-alpha-orange.svg)
 
-**mac_linuxgpu** · [amdgpu_mtopg](https://github.com/lemonade-sdk/amdgpu_mtopg) · [LemonSeed Engine](https://github.com/Geramy/LSE)
+**amdgpu_mac** · [amdgpu_mtopg](https://github.com/lemonade-sdk/amdgpu_mtopg) · [LemonSeed Engine](https://github.com/Geramy/LSE)
 
 </div>
 
 ---
 
-Apple Silicon Macs have Thunderbolt 5 but no AMD GPU driver. **mac_linuxgpu**
+Apple Silicon Macs have Thunderbolt 5 but no AMD GPU driver. **amdgpu_mac**
 runs the real Linux kernel driver instead of reimplementing one. It compiles
 the upstream `amdgpu`, `amdkfd`, TTM, DRM core and GPU scheduler sources
 (468 files from a pinned Linux commit, unmodified) against **linuxu**, a
@@ -94,7 +94,7 @@ R9700 through this driver while LemonSeed Engine generates text: GPU load from
 `GRBM_STATUS` samples, SMU clocks and power, hwmon temperatures and fan, and
 VRAM in use by the model.
 
-![amdgpu_mtopg monitoring an R9700 through mac_linuxgpu](assets/amdgpu_mtopg.png)
+![amdgpu_mtopg monitoring an R9700 through amdgpu_mac](assets/amdgpu_mtopg.png)
 
 ## How it works
 
@@ -143,8 +143,8 @@ There are two ways. Both end in the same tree.
 build needs.
 
 ```sh
-git clone https://github.com/lemonade-sdk/mac_linuxgpu.git
-cd mac_linuxgpu
+git clone https://github.com/lemonade-sdk/amdgpu_mac.git
+cd amdgpu_mac
 scripts/bootstrap.sh
 ```
 
@@ -162,7 +162,7 @@ scripts/bootstrap.sh
 **Option 2: plain git.**
 
 ```sh
-git clone --recurse-submodules https://github.com/lemonade-sdk/mac_linuxgpu.git
+git clone --recurse-submodules https://github.com/lemonade-sdk/amdgpu_mac.git
 # or, in an existing clone:
 git submodule update --init
 ```
@@ -355,7 +355,7 @@ Firmware fetched at build time is distributed under its own terms (see its
 This driver runs the stack behind these results. They are LemonSeed Engine's
 HumanEval+ runs of Qwen3.8-27B Q4 on the AMD R9700 with HRX/Loom: 1,368
 completed generations at standard, 16K and 32K context. They were measured
-through the earlier [mac_amdgpu](https://github.com/lemonade-sdk/mac-amdgpu)
+through the earlier [mac-amdgpu](https://github.com/lemonade-sdk/mac-amdgpu)
 driver path, and they are the target for this driver.
 
 ![LemonSeed Engine HumanEval+ on AMD R9700](https://raw.githubusercontent.com/Geramy/LSE/master/docs/benchmarks/flashprefill-humaneval-32k.png)
