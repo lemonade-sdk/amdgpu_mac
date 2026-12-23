@@ -249,6 +249,7 @@ extern "C" void *rt_device_alloc(void);
 extern "C" void  rt_device_free(void *dev);
 extern "C" void *rt_device_get_pdev(void *rtdev);
 extern "C" struct kobject *rt_device_kobject(void *rtdev);
+extern "C" struct kobject *rt_kfd_kobject(void);
 extern "C" int   rt_pci_probe_result(void *pdev);
 extern "C" void  linuxu_pci_set_upstream_partner(uint16_t vendor, uint16_t device,
                                                  uint16_t pcie_capabilities,
