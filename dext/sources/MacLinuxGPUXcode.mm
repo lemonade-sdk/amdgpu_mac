@@ -3563,23 +3563,25 @@ static kern_return_t observer_sysfs_read(IOUserClientMethodArguments *arguments)
     if (!in || arguments->scalarInputCount != 2 || !out ||
         arguments->scalarOutputCount < MLG_SYSFS_READ_WORDS ||
         arguments->structureInputDescriptor || arguments->structureOutputDescriptor ||
-        (in[0] != MLG_SYSFS_OP_READ && in[0] != MLG_SYSFS_OP_LIST) ||
+        in[0] > MLG_SYSFS_OP_KFD_LIST ||
         in[1] > (uint64_t)INT64_MAX)
         return kIOReturnBadArgument;
+    const bool isList = in[0] == MLG_SYSFS_OP_LIST || in[0] == MLG_SYSFS_OP_KFD_LIST;
+    const bool isKfd = in[0] == MLG_SYSFS_OP_KFD_READ || in[0] == MLG_SYSFS_OP_KFD_LIST;
     char path[MLG_SYSFS_PATH_MAX + 1];
     if (!mlg_sysfs_path_copy(path,
                              pathData ? static_cast<const char *>(pathData->getBytesNoCopy()) : nullptr,
-                             pathData ? pathData->getLength() : 0, in[0] == MLG_SYSFS_OP_LIST))
+                             pathData ? pathData->getLength() : 0, isList))
         return kIOReturnBadArgument;
     const size_t chunk = arguments->structureOutputMaximumSize < MLG_SYSFS_CHUNK_MAX
         ? (size_t)arguments->structureOutputMaximumSize : MLG_SYSFS_CHUNK_MAX;
     uint8_t buffer[MLG_SYSFS_CHUNK_MAX];
     if (!s_observerReads.enter()) return kIOReturnNotReady;
     size_t length = 0;
-    struct kobject *dir = rt_device_kobject(s_rtDevice);
-    const long r = in[0] == MLG_SYSFS_OP_READ
-        ? linuxu_sysfs_read(dir, path, buffer, chunk, (long long)in[1], &length)
-        : linuxu_sysfs_list(dir, path, buffer, chunk, (long long)in[1], &length);
+    struct kobject *dir = isKfd ? rt_kfd_kobject() : rt_device_kobject(s_rtDevice);
+    const long r = !dir ? -19 /* -ENODEV */
+        : (!isList ? linuxu_sysfs_read(dir, path, buffer, chunk, (long long)in[1], &length)
+                   : linuxu_sysfs_list(dir, path, buffer, chunk, (long long)in[1], &length));
     s_observerReads.leave();
     if (r > 0) {
         arguments->structureOutput = OSData::withBytes(buffer, (size_t)r);
@@ -4889,10 +4891,11 @@ MacLinuxGPUUserClient::ExternalMethod(uint64_t selector,
             if (closed && __atomic_load_n(&ivars->sessionGeneration, __ATOMIC_RELAXED) == closed &&
                 selector != kMacAMDGPUMethodPing)
                 return kIOReturnNoDevice;
-            // Its process's system calls, the GPU's initialization (with the
-            // host window it needs) and the cached queries.
+            // Process syscalls, GPU init (host window), sysfs reads, cached queries.
             if (selector >= MLG_SELECTOR_LX_FIRST && selector <= MLG_SELECTOR_LX_LAST)
                 return lx_external_method(this, selector, arguments);
+            if (selector == MLG_SELECTOR_SYSFS_READ)
+                return mlg_observer_selector_allowed(selector, in, nin) ? bounded_read(selector, arguments) : kIOReturnNotPermitted;
             if (selector != kMacAMDGPUMethodPing && selector != kMacAMDGPUMethodRuntimeBuild &&
                 selector != kMacAMDGPUMethodQueryInfo && selector != kMacAMDGPUMethodInitDevice &&
                 selector != kMacAMDGPUMethodHostWindow && selector != MLG_SELECTOR_OWNER_RESULT)

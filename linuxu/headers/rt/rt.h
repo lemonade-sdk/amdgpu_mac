@@ -149,6 +149,9 @@ void rt_device_free(struct rt_device *dev);
  * dext cold boot wires it into struct amdgpu_device.pdev. */
 struct pci_dev *rt_device_get_pdev(struct rt_device *dev);
 struct kobject *rt_device_kobject(struct rt_device *dev);
+/* The upstream KFD class device kobject (/sys/class/kfd/kfd), or NULL
+ * before kgd2kfd_init() creates it. */
+struct kobject *rt_kfd_kobject(void);
 /* Live DriverKit PCI snapshot while the rt device exists; NULL otherwise. */
 struct pci_dev *rt_device_active_pdev(void);
 /* 0 when bound, the last probe error, -EAGAIN before probe, or

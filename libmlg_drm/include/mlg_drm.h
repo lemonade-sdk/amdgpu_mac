@@ -79,6 +79,21 @@ struct mlg_pci_identity {
  * revision from the driver's AMDGPU_INFO_DEV_INFO. */
 int mlg_pci_identity(struct mlg_pci_identity *out);
 
+/* Read or list a path in the driver's Linux sysfs tree.
+ *   MLG_SYSFS_DOMAIN_DEVICE: the GPU's PCI device dir (/sys/class/drm/renderD128/device)
+ *   MLG_SYSFS_DOMAIN_KFD:    the KFD class device dir (/sys/class/kfd/kfd),
+ *                            including topology/generation_id, topology/system_properties,
+ *                            and topology/nodes/<N>/{gpu_id,name,properties,mem_banks,caches,io_links}
+ * Listing returns sorted "<type> <name>\n" lines (type f, d, or l).
+ * Returns bytes written to @buf (>= 0), or -1 with errno set. If @full_len
+ * is non-NULL, receives the full size of the file or listing. */
+#define MLG_SYSFS_DOMAIN_DEVICE	0u
+#define MLG_SYSFS_DOMAIN_KFD	1u
+ssize_t mlg_sysfs_read(uint32_t domain, const char *path, void *buf, size_t count,
+		       uint64_t offset, size_t *full_len);
+ssize_t mlg_sysfs_list(uint32_t domain, const char *path, void *buf, size_t count,
+		       uint64_t offset, size_t *full_len);
+
 /* rt/lx_abi.h's LX_SCANOUT structures (include it to use these). */
 struct mlg_lx_scanout;
 struct mlg_lx_scanout_state;
@@ -116,6 +131,11 @@ struct mlg_transport {
 	 * and *state is filled. */
 	int (*scanout)(void *ctx, const struct mlg_lx_scanout *req,
 		       struct mlg_lx_scanout_state *state, int64_t *result);
+	/* Optional: read or list the driver's sysfs tree (op: 0=dev read,
+	 * 1=dev list, 2=kfd read, 3=kfd list). On 0, *result is 0 or -errno,
+	 * *got is bytes placed in @buf, and *full_len is the full size. */
+	int (*sysfs)(void *ctx, uint32_t op, const char *path, uint64_t offset,
+		     void *buf, size_t cap, size_t *got, size_t *full_len, int64_t *result);
 	/* Optional: nonzero once the driver said the device is gone for this
 	 * process (the GPU left, Disconnect GPU closed its session, the driver
 	 * stopped). Every mapping is then replaced by host memory, as Linux

@@ -565,6 +565,8 @@ struct mlg_device_spec {
 
 #define MLG_SYSFS_OP_READ      0u
 #define MLG_SYSFS_OP_LIST      1u
+#define MLG_SYSFS_OP_KFD_READ  2u
+#define MLG_SYSFS_OP_KFD_LIST  3u
 #define MLG_SYSFS_PATH_MAX     256u
 #define MLG_SYSFS_CHUNK_MAX    4096u
 #define MLG_SYSFS_READ_WORDS   3u
@@ -647,8 +649,7 @@ static inline bool mlg_observer_selector_allowed(uint64_t selector,
 		       (input[0] == MLG_QUERY_RESET_STATE && input_count == 1) ||
 		       (input[0] == MLG_QUERY_KERNEL_LOG && input_count == 2);
 	case MLG_SELECTOR_SYSFS_READ:
-		return input && input_count == 2 &&
-		       (input[0] == MLG_SYSFS_OP_READ || input[0] == MLG_SYSFS_OP_LIST);
+		return input && input_count == 2 && input[0] <= MLG_SYSFS_OP_KFD_LIST;
 	case MLG_SELECTOR_DRM_INFO:
 		return input && input_count == 2 && input[1] &&
 		       input[1] <= MLG_SYSFS_CHUNK_MAX;

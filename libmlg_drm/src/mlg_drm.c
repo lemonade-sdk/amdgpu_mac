@@ -607,3 +607,73 @@ int mlg_pci_identity(struct mlg_pci_identity *out)
 	last_linux_errno = 0;
 	return 0;
 }
+
+/* ---- sysfs (device + KFD topology) ---- */
+
+static ssize_t sysfs_common(uint32_t domain, bool is_list, const char *path, void *buf,
+			    size_t count, uint64_t offset, size_t *full_len)
+{
+	struct mlg_transport t;
+	const uint32_t op = domain * 2u + (is_list ? 1u : 0u);
+	size_t total = 0, full = 0;
+
+	if (full_len)
+		*full_len = 0;
+	if (domain > MLG_SYSFS_DOMAIN_KFD || (!buf && count)) {
+		fail(MLG_LX_EINVAL);
+		return -1;
+	}
+	if (!is_list && (!path || !path[0])) {
+		fail(MLG_LX_EINVAL);
+		return -1;
+	}
+	if (!get_transport(&t)) {
+		fail(MLG_LX_ENODEV);
+		return -1;
+	}
+	if (!t.sysfs) {
+		fail(MLG_LX_ENODEV);
+		return -1;
+	}
+	do {
+		const size_t chunk = (count - total) > 4096u ? 4096u : (count - total);
+		size_t got = 0, chunk_full = 0;
+		int64_t result = 0;
+		int r = t.sysfs(t.ctx, op, path ? path : "", offset + total,
+				buf ? (uint8_t *)buf + total : NULL, chunk,
+				&got, &chunk_full, &result);
+		if (r) {
+			retire_if_gone(&t);
+			fail(-r);
+			return -1;
+		}
+		if (result < 0) {
+			fail((int)-result);
+			return -1;
+		}
+		if (got > chunk) {
+			fail(MLG_LX_EINVAL);
+			return -1;
+		}
+		full = chunk_full;
+		total += got;
+		if (!got || offset + total >= full)
+			break;
+	} while (total < count);
+	if (full_len)
+		*full_len = full;
+	last_linux_errno = 0;
+	return (ssize_t)total;
+}
+
+ssize_t mlg_sysfs_read(uint32_t domain, const char *path, void *buf, size_t count,
+		       uint64_t offset, size_t *full_len)
+{
+	return sysfs_common(domain, false, path, buf, count, offset, full_len);
+}
+
+ssize_t mlg_sysfs_list(uint32_t domain, const char *path, void *buf, size_t count,
+		       uint64_t offset, size_t *full_len)
+{
+	return sysfs_common(domain, true, path, buf, count, offset, full_len);
+}

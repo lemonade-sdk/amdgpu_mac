@@ -47,6 +47,10 @@ static struct {
 	int reuse_fd;			/* when >= 0, the next open's number */
 	const char *open_in_close;	/* another thread's open, while a close runs */
 	int opened_in_close;
+	uint32_t sysfs_op;
+	char sysfs_path[256];
+	const char *sysfs_payload;
+	int64_t sysfs_result;
 } rec = { .reuse_fd = -1 };
 
 static int r_open(void *ctx, uint32_t dev, uint32_t flags)
@@ -179,9 +183,37 @@ static int g_gone(void *ctx)
 	return gone_flag;
 }
 
+static int r_sysfs(void *ctx, uint32_t op, const char *path, uint64_t offset,
+		   void *buf, size_t cap, size_t *got, size_t *full_len, int64_t *result)
+{
+	(void)ctx;
+	rec.sysfs_op = op;
+	snprintf(rec.sysfs_path, sizeof(rec.sysfs_path), "%s", path ? path : "");
+	if (rec.sysfs_result < 0) {
+		*result = rec.sysfs_result;
+		*got = 0;
+		*full_len = 0;
+		return 0;
+	}
+	const char *src = rec.sysfs_payload ? rec.sysfs_payload : "";
+	const size_t len = strlen(src);
+	*full_len = len;
+	*result = 0;
+	if (offset >= len || !cap) {
+		*got = 0;
+		return 0;
+	}
+	size_t n = len - (size_t)offset;
+	if (n > cap)
+		n = cap;
+	memcpy(buf, src + offset, n);
+	*got = n;
+	return 0;
+}
+
 static const struct mlg_transport recording = {
 	.open = r_open, .close = r_close, .ioctl = r_ioctl, .mmap = r_mmap, .munmap = r_munmap,
-	.identity = r_identity,
+	.identity = r_identity, .sysfs = r_sysfs,
 };
 
 /* The frame's segments, for checks. */
@@ -407,6 +439,36 @@ int main(void)
 	struct mlg_pci_identity id;
 	CHECK(mlg_pci_identity(&id) == 0 && id.vendor_id == 0x1002 && id.device_id == 0x7551 &&
 	      id.bus == 0xc3 && id.subvendor_id == 0x1002);
+
+	/* Sysfs (device + KFD topology) read and list. */
+	{
+		char sbuf[128];
+		size_t full = 0;
+		rec.sysfs_result = 0;
+		rec.sysfs_payload = "d 0\nd 1\n";
+		ssize_t got = mlg_sysfs_list(MLG_SYSFS_DOMAIN_KFD, "topology/nodes", sbuf,
+					     sizeof(sbuf) - 1, 0, &full);
+		CHECK(got == 8 && full == 8 && rec.sysfs_op == 3u &&
+		      !strcmp(rec.sysfs_path, "topology/nodes") &&
+		      !memcmp(sbuf, "d 0\nd 1\n", 8));
+		rec.sysfs_payload = "gfx_target_version 120001\n";
+		got = mlg_sysfs_read(MLG_SYSFS_DOMAIN_KFD, "topology/nodes/1/properties", sbuf,
+				     sizeof(sbuf) - 1, 0, &full);
+		CHECK(got == 26 && full == 26 && rec.sysfs_op == 2u &&
+		      !strcmp(rec.sysfs_path, "topology/nodes/1/properties"));
+		rec.sysfs_payload = "0x7551\n";
+		got = mlg_sysfs_read(MLG_SYSFS_DOMAIN_DEVICE, "device", sbuf, sizeof(sbuf), 0, &full);
+		CHECK(got == 7 && rec.sysfs_op == 0u && !strcmp(rec.sysfs_path, "device"));
+		/* Validation and error translation. */
+		CHECK(mlg_sysfs_read(MLG_SYSFS_DOMAIN_KFD, "", sbuf, sizeof(sbuf), 0, NULL) == -1 &&
+		      errno == EINVAL);
+		CHECK(mlg_sysfs_read(99u, "x", sbuf, sizeof(sbuf), 0, NULL) == -1 &&
+		      errno == EINVAL);
+		rec.sysfs_result = -MLG_LX_ENOENT;
+		CHECK(mlg_sysfs_read(MLG_SYSFS_DOMAIN_KFD, "topology/nodes/9/properties",
+				     sbuf, sizeof(sbuf), 0, NULL) == -1 && errno == ENOENT);
+		rec.sysfs_result = 0;
+	}
 
 	/* The primary node: KMS queries with their arrays OUT, framebuffer
 	 * requests; nothing that changes the display. */

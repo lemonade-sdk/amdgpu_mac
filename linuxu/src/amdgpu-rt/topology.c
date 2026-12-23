@@ -9,6 +9,7 @@
 #include <linux/errno.h>
 #include <linux/kfd_sysfs.h>
 #include <rt/compute.h>
+#include <rt/rt.h>
 #include "amdgpu.h"
 #include "amdgpu_fru_eeprom.h"
 #include "kfd_priv.h"
@@ -155,4 +156,9 @@ int rt_device_spec(struct amdgpu_device *adev, struct rt_device_spec *out)
 	out->active_rbs = c->num_rbs;
 	out->present |= RT_DEVICE_SPEC_BACKENDS;
 	return 0;
+}
+
+struct kobject *rt_kfd_kobject(void)
+{
+	return kfd_device ? &kfd_device->kobj : NULL;
 }

@@ -19,6 +19,9 @@
 /* MacAMDGPU selector numbers the Linux-file client also takes (and
  * mlg_transport.h's). */
 #define MLG_SELECTOR_PING	0u
+#define MLG_SELECTOR_SYSFS_READ	80u
+#define MLG_SYSFS_CHUNK_MAX	4096u
+#define MLG_SYSFS_READ_WORDS	3u
 
 struct iokit {
 	pthread_mutex_t lock;
@@ -578,6 +581,50 @@ static int t_scanout(void *ctx, const struct mlg_lx_scanout *req, struct mlg_lx_
 	return 0;
 }
 
+/* ---- sysfs (device + KFD topology) ---- */
+
+static int t_sysfs_once(io_connect_t c, uint32_t op, const char *path, uint64_t offset,
+			void *buf, size_t cap, size_t *got, size_t *full_len, int64_t *result)
+{
+	const size_t path_len = path ? strlen(path) : 0;
+	const uint64_t in[2] = { op, offset };
+	uint64_t out[MLG_SYSFS_READ_WORDS] = { 0, 0, 0 };
+	uint32_t nout = MLG_SYSFS_READ_WORDS;
+	size_t out_bytes = cap > MLG_SYSFS_CHUNK_MAX ? MLG_SYSFS_CHUNK_MAX : cap;
+	kern_return_t kr;
+
+	kr = IOConnectCallMethod(c, MLG_SELECTOR_SYSFS_READ, in, 2,
+				 path_len ? path : NULL, path_len,
+				 out, &nout, out_bytes ? buf : NULL,
+				 out_bytes ? &out_bytes : NULL);
+	if (kr != kIOReturnSuccess)
+		return from_ioreturn(kr);
+	if (nout < MLG_SYSFS_READ_WORDS)
+		return -MLG_LX_EINVAL;
+	*result = (int64_t)out[0];
+	*got = (size_t)out[1];
+	*full_len = (size_t)out[2];
+	return 0;
+}
+
+static int t_sysfs(void *ctx, uint32_t op, const char *path, uint64_t offset,
+		   void *buf, size_t cap, size_t *got, size_t *full_len, int64_t *result)
+{
+	io_connect_t c;
+	int r = conn(&c);
+
+	(void)ctx;
+	if (r)
+		return r;
+	r = t_sysfs_once(c, op, path, offset, buf, cap, got, full_len, result);
+	if (r == -MLG_LX_ENODEV) {
+		r = mlg_init_device(scalar_call, NULL);
+		if (!r)
+			r = t_sysfs_once(c, op, path, offset, buf, cap, got, full_len, result);
+	}
+	return r;
+}
+
 static int t_gone(void *ctx)
 {
 	(void)ctx;
@@ -589,7 +636,7 @@ int mlg_default_transport(struct mlg_transport *out)
 	*out = (struct mlg_transport){
 		.open = t_open, .close = t_close, .ioctl = t_ioctl,
 		.mmap = t_mmap, .munmap = t_munmap, .identity = t_identity,
-		.scanout = t_scanout, .gone = t_gone,
+		.scanout = t_scanout, .sysfs = t_sysfs, .gone = t_gone,
 	};
 	return 0;
 }

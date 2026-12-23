@@ -588,10 +588,13 @@ static void checkObserverPolicy() {
     assert(!mlg_observer_selector_allowed(MLG_SELECTOR_POWER, badOp, 1));
     assert(!mlg_observer_selector_allowed(MLG_SELECTOR_POWER, nullptr, 0));
     const uint64_t read[] = {MLG_SYSFS_OP_READ, 0}, list[] = {MLG_SYSFS_OP_LIST, 4096};
-    const uint64_t write[] = {2, 0}, info[] = {0x1d, 4}, huge[] = {0x1d, MLG_SYSFS_CHUNK_MAX + 1};
+    const uint64_t kfdRead[] = {MLG_SYSFS_OP_KFD_READ, 0}, kfdList[] = {MLG_SYSFS_OP_KFD_LIST, 0};
+    const uint64_t badSysfs[] = {MLG_SYSFS_OP_KFD_LIST + 1, 0}, info[] = {0x1d, 4}, huge[] = {0x1d, MLG_SYSFS_CHUNK_MAX + 1};
     assert(mlg_observer_selector_allowed(MLG_SELECTOR_SYSFS_READ, read, 2));
     assert(mlg_observer_selector_allowed(MLG_SELECTOR_SYSFS_READ, list, 2));
-    assert(!mlg_observer_selector_allowed(MLG_SELECTOR_SYSFS_READ, write, 2));
+    assert(mlg_observer_selector_allowed(MLG_SELECTOR_SYSFS_READ, kfdRead, 2));
+    assert(mlg_observer_selector_allowed(MLG_SELECTOR_SYSFS_READ, kfdList, 2));
+    assert(!mlg_observer_selector_allowed(MLG_SELECTOR_SYSFS_READ, badSysfs, 2));
     assert(!mlg_observer_selector_allowed(MLG_SELECTOR_SYSFS_READ, read, 1));
     assert(mlg_observer_selector_allowed(MLG_SELECTOR_DRM_INFO, info, 2));
     assert(!mlg_observer_selector_allowed(MLG_SELECTOR_DRM_INFO, huge, 2));
