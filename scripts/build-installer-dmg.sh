@@ -251,7 +251,7 @@ if [[ -n "$notarize_profile" ]]; then
       echo "error: $bundle is not signed with a Developer ID Application certificate" >&2
       exit 1
     }
-    [[ "$bundle_info" == *"(runtime)"* ]] || {
+    printf '%s\n' "$bundle_info" | grep -qE 'flags=.*\([^)]*runtime[^)]*\)' || {
       echo "error: $bundle does not have Hardened Runtime enabled (required for notarization)" >&2
       exit 1
     }
