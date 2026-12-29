@@ -1412,7 +1412,7 @@ static void output_flip_account(struct display_output *o)
 		if (!copy_error && dma_fence_get_status(f->copy[i]) < 0)
 			copy_error = dma_fence_get_status(f->copy[i]);
 		if (dma_fence_is_signaled(f->copy[i]) &&
-		    test_bit(DMA_FENCE_FLAG_TIMESTAMP_BIT, &f->copy[i]->flags)) {
+		    test_bit_acquire(DMA_FENCE_FLAG_TIMESTAMP_BIT, &f->copy[i]->flags)) {
 			uint64_t done = ktime_to_ns(f->copy[i]->timestamp);
 
 			if (done > f->submitted_ns && done - f->submitted_ns > gpu_ns)
