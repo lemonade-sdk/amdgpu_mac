@@ -110,7 +110,7 @@ static bool engines_stalled(void *arg)
 		spin_lock(&ring->sched.job_list_lock);
 		job = list_first_entry_or_null(&ring->sched.pending_list, struct drm_sched_job, list);
 		if (job && job->s_fence &&
-		    test_bit(DMA_FENCE_FLAG_TIMESTAMP_BIT, &job->s_fence->scheduled.flags) &&
+		    test_bit_acquire(DMA_FENCE_FLAG_TIMESTAMP_BIT, &job->s_fence->scheduled.flags) &&
 		    !test_bit(DMA_FENCE_FLAG_SIGNALED_BIT, &job->s_fence->finished.flags))
 			stalled = ktime_ms_delta(now, job->s_fence->scheduled.timestamp) >
 				  (s64)jiffies_to_msecs(ring->sched.timeout);

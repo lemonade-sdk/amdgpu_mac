@@ -84,6 +84,8 @@ void dma_fence_signal_timestamp_locked(struct dma_fence *fence, ktime_t timestam
 	INIT_LIST_HEAD(&pending);
 	list_splice_init(&fence->cb_list, &pending);
 	fence->timestamp = timestamp;
+	/* Order timestamp write before setting DMA_FENCE_FLAG_TIMESTAMP_BIT. */
+	smp_mb__before_atomic();
 	set_bit(DMA_FENCE_FLAG_TIMESTAMP_BIT, &fence->flags);
 	/* A callback may free its own container. Unlink before invoking and
 	 * never read that callback's node again. Caller holds the fence lock. */
